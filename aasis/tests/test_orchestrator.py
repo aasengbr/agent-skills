@@ -251,3 +251,36 @@ def test_deep_mode_uses_deep_route_and_refusal_is_not_kept():
         a.script = [LLMResponse(text="", stop="refusal")]
         out = brain.ask("pedido recusado")
         assert "Não posso ajudar" in out and all(m.get("text") != "pedido recusado" for m in brain.history)
+
+
+# ---------- Anthropic sem chave não pode aparecer como disponível (defeito visto no painel) ----------
+def _anthropic_orch(tmp):
+    cfg = {"assistant": {"model": "m"}, "budget": {},
+           "llm": {"providers": {"anthropic": {"type": "anthropic", "trust": "trusted"}},
+                   "models": {"sonnet": {"provider": "anthropic", "id": "claude-sonnet-5-5", "tools": True}},
+                   "routes": {"chat": ["sonnet"]}}}
+    return Orchestrator(cfg, Memory(Path(tmp) / "t.db"))
+
+
+@pytest.mark.parametrize("value,ok", [("", False), ("sk-ant-...", False), ("sk-ant-chave-de-verdade", True)])
+def test_anthropic_availability_follows_the_key(monkeypatch, value, ok):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", value)
+    with tempfile.TemporaryDirectory() as tmp:
+        o = _anthropic_orch(tmp)
+        got, why = o.available("sonnet")
+        assert got is ok
+        st = o.status()[0]
+        assert st["available"] is ok
+        if not ok:
+            assert "ANTHROPIC_API_KEY" in why and "ANTHROPIC_API_KEY" in st["reason"]
+            assert o.candidates("chat")[0] == []                       # nem entra na fila de tentativa
+            with pytest.raises(NoProvider):
+                call(o)
+
+
+def test_anthropic_with_injected_client_needs_no_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with tempfile.TemporaryDirectory() as tmp:
+        o = _anthropic_orch(tmp)
+        o.providers["anthropic"].client = object()                     # cliente fornecido por quem embute (testes)
+        assert o.available("sonnet") == (True, "")
