@@ -68,6 +68,10 @@ class Orchestrator:
         if not self.model_id(alias):
             return False, f"defina o ID do modelo ({m.get('id_env', 'id')})"
         prov = self.providers[m["provider"]]
+        if prov.kind == "anthropic" and prov._client is None:
+            key = os.getenv(prov.key_env, "")
+            if not key or "..." in key:  # vazio ou o exemplo do env.example: sem isto o painel mostrava "disponível"
+                return False, f"sem chave ({prov.key_env})"
         if prov.kind == "openai":
             if not prov.base:
                 return False, "sem endereço (base_url)"
