@@ -1,7 +1,10 @@
 # ASIS na VPS do Google (`aas-vps-01`), só Telegram
 
-> **Estado:** o instalador foi executado de verdade num contêiner Linux de teste (usuário, ambiente Python, serviço rodando
-> como `asis` contra um Telegram falso). **Ainda não rodou na `aas-vps-01` nem com o Telegram real.**
+> **Estado (17/12/2026):** o instalador foi executado de verdade num contêiner de teste (Ubuntu 24.04, como root, baixando o
+> script do GitHub): criou o usuário, o ambiente Python e os arquivos; o ASIS subiu como o usuário `asis` contra um Telegram
+> **falso** e respondeu aos comandos; as permissões foram conferidas. Os 322 testes passam também em Python 3.11 (o da
+> Debian 12). **Não verificado:** o serviço sob o systemd de verdade (o contêiner não tem systemd), a `aas-vps-01` em si e o
+> Telegram real.
 
 ## O que é
 O ASIS instalado como um serviço da VPS que você já tem no Google Cloud, falando com você **só pelo Telegram**.
