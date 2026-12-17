@@ -226,3 +226,23 @@ def test_telegram_token_in_system_environment_skips_the_prompt_and_finds_chat(mo
         assert run(tmp, s, http) == 0
         assert "TELEGRAM_BOT_TOKEN já está definido no ambiente" in s.text() and TOKEN not in s.text()
         assert wizard.read_env(Path(tmp) / ".env")["TELEGRAM_CHAT_ID"] == "777"
+
+
+def test_server_mode_writes_to_the_given_env_file_only(monkeypatch):
+    """Na VPS as chaves vão para /etc/asis/asis.env (arquivo próprio, começa vazio), não para o .env do programa."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "etc" / "asis.env"
+        target.parent.mkdir()
+        http = TgHttp()
+        http.updates = [private_update()]
+        s = Script(answers=[""], secrets=["", TOKEN])                      # pula a Anthropic; Telegram: sim; token
+        code = wizard.main(["--env-file", str(target), "--server"], ask=s.ask, ask_secret=s.ask_secret, http=http, out=s.out)
+        assert code == 0
+        text = target.read_text(encoding="utf-8")
+        assert f"TELEGRAM_BOT_TOKEN={TOKEN}" in text and "TELEGRAM_CHAT_ID=777" in text
+        assert "sk-ant-..." not in text and "AASIS_MODEL" not in text       # não herda o modelo de exemplo
+        assert "serviço será ligado" in s.text() and "--text --hud" not in s.text()
+        assert TOKEN not in s.text()
+        if os.name == "posix":
+            assert oct(target.stat().st_mode & 0o777) == "0o600"

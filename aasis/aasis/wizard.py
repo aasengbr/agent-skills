@@ -4,6 +4,7 @@ Pergunta as chaves com a digitação oculta, grava o `.env` no formato certo (se
 descobre o seu chat_id do Telegram e roda o diagnóstico online. Nada é impresso nem enviado a ninguém além da API
 do Telegram (para validar o token). Pode ser repetido: o que já está definido é mantido, a menos que você peça para trocar.
 """
+import argparse
 import getpass
 import os
 import re
@@ -69,10 +70,15 @@ def main(argv=None, ask=input, ask_secret=getpass.getpass, http=None, env_path: 
     from .doctor import find_chat_ids, print_report, run_checks
     from .telegram import Telegram, TelegramError
 
-    env_path = env_path or ROOT / ".env"
+    ap = argparse.ArgumentParser(description="Assistente de configuração do AASIS")
+    ap.add_argument("--env-file", help="arquivo onde gravar as chaves (padrão: .env da pasta do programa)")
+    ap.add_argument("--server", action="store_true", help="instalação em servidor: o serviço é ligado pelo instalador")
+    opts = ap.parse_args(argv or [])
+    custom = env_path is None and bool(opts.env_file)
+    env_path = env_path or (Path(opts.env_file) if opts.env_file else ROOT / ".env")
     example = ROOT / "env.example"
-    if not env_path.exists():
-        env_path.write_text(example.read_text(encoding="utf-8") if example.exists() else "", encoding="utf-8")
+    if not env_path.exists():  # arquivo próprio do servidor começa vazio; o .env local parte do modelo
+        env_path.write_text("" if custom else (example.read_text(encoding="utf-8") if example.exists() else ""), encoding="utf-8")
         if os.name == "posix":
             env_path.chmod(0o600)
     cur = read_env(env_path)
@@ -149,11 +155,12 @@ def main(argv=None, ask=input, ask_secret=getpass.getpass, http=None, env_path: 
     res = run_checks(cfg, env={**cur, **os.environ}, online=True, serve=False, http=http_obj, env_files=[env_path])
     code = print_report(res, out)
     if code == 0:
-        out("\nPronto. Para iniciar o AASIS:  python -m aasis.main --text --hud")
+        out("\nPronto. O serviço será ligado em seguida." if opts.server else
+            "\nPronto. Para iniciar o AASIS:  python -m aasis.main --text --hud")
     else:
         out("\nHá FALHAS acima. Corrija e rode o assistente de novo (ele mantém o que já está certo).")
     return code
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

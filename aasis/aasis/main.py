@@ -29,10 +29,19 @@ def main() -> None:
                     help="acesso remoto (celular) via proxy HTTPS, ex.: meu-pc.tailnet.ts.net. Exige AASIS_HUD_CODE")
     ap.add_argument("--serve", action="store_true",
                     help="modo nuvem: sem terminal, escuta em 0.0.0.0:$PORT, só HUD (celular). Exige AASIS_HUD_CODE")
+    ap.add_argument("--headless", action="store_true",
+                    help="servidor só com Telegram: sem painel e sem nenhuma porta aberta. Exige TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID")
     args = ap.parse_args()
 
     cfg = load_config()  # carrega também o .env
     code = os.getenv("AASIS_HUD_CODE", "")
+    if args.headless:
+        if args.serve or args.hud or args.allow_host:
+            sys.exit("--headless não combina com --serve, --hud nem --allow-host (ele não abre painel).")
+        args.text = True
+        cfg["runtime"] = {"cloud": True}
+        cfg["screen"] = {"enabled": False}
+    server = args.serve or args.headless  # sem terminal: nada de input() nem de conversa no stdout (vira log)
     if args.serve:
         # endpoint público na internet: código mais longo e hosts explícitos são obrigatórios
         env_hosts = [h.strip() for h in os.getenv("AASIS_ALLOWED_HOSTS", "").split(",") if h.strip()]
@@ -59,10 +68,10 @@ def main() -> None:
             hud.publish(type_, **data)
 
     def say(text: str, sources: list | None = None) -> None:
-        if not args.serve:  # no servidor o stdout vira log (docker logs): conteúdo de conversa não vai para lá
+        if not server:  # no servidor o stdout vira log (docker logs, journald): conteúdo de conversa não vai para lá
             print(f"{name}: {text}")
         emit("assistant", text=text)
-        if sources and not args.serve:  # fontes citadas pela busca na web (exigidas pela documentação); só na tela, não na voz
+        if sources and not server:  # fontes citadas pela busca na web (exigidas pela documentação); só na tela, não na voz
             print("Fontes: " + "; ".join(f"{x['title']} <{x['url']}>" for x in sources))
             emit("sources", items=sources)
         if voice:
@@ -76,7 +85,7 @@ def main() -> None:
     def confirm(action: str) -> bool:
         if getattr(origin, "channel", None) == "telegram" and tg:
             return tg.confirm(action)
-        if args.serve:  # sem terminal: só o HUD pode autorizar; sem HUD aberto, nega
+        if server:  # sem terminal: só o HUD pode autorizar; sem HUD aberto (ou em --headless), nega
             return hud.confirm(action) if hud and hud.has_clients() else False
         if voice:
             voice.speak(f"Confirma a ação solicitada, {title}?")
@@ -86,7 +95,7 @@ def main() -> None:
 
     def handle(text: str, deep: bool = False) -> None:
         with busy:
-            if not args.serve:
+            if not server:
                 print(f"Você: {text}")
             emit("user", text=text)
             try:
@@ -138,6 +147,8 @@ def main() -> None:
 
     tg = telegram_from_env(cfg, data_dir(), on_text=tg_text, on_action=tg_action, on_command=tg_command)
     detail = cfg.get("telegram", {}).get("detail", "full")  # full | minimal (sem nome do remédio no Telegram)
+    if args.headless and not tg:
+        sys.exit("--headless exige TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID (rode: python -m aasis.wizard).")
 
     if args.hud or args.allow_host:
         remote = bool(args.allow_host)
@@ -170,14 +181,11 @@ def main() -> None:
             hud.publish("reminder", id=r["id"], text=r["text"])  # fica pendente até o OK do usuário (/ack)
             if voice and first:
                 voice.speak(f"Lembrete, {title}: {r['text']}")
-        elif not args.serve:  # console/voz sem HUD aberto: avisa e confirma na hora (na nuvem fica pendente)
+        elif not server:  # console/voz sem HUD aberto: avisa e confirma na hora (na nuvem fica pendente)
             print(f"{name}: Lembrete: {r['text']}")
             if voice:
                 voice.speak(f"Lembrete, {title}: {r['text']}")
             memory.ack_reminder(r["id"])
-
-    if args.serve and cfg.get("backup", {}).get("enabled", True):  # cópia diária do banco em /data/backups
-        start_backup_loop(data_dir() / "aasis.db", data_dir() / "backups", int(cfg.get("backup", {}).get("keep", 14)))
 
     def notify(text: str, buttons=None) -> None:
         """Avisa pelo canal disponível; levanta erro se nenhum alcançar o usuário (o agendador tenta de novo)."""
@@ -187,7 +195,7 @@ def main() -> None:
                 emit("assistant", text=text)
         elif hud and hud.has_clients():
             emit("assistant", text=text)
-        elif not args.serve:
+        elif not server:
             print(f"{name}: {text}")
         else:
             raise RuntimeError("nenhum canal disponível")
@@ -210,12 +218,12 @@ def main() -> None:
         what = med["name"] if detail == "full" else "um remédio"
         notify(f"📦 Estoque baixo de {what}: restam {med['stock']:g} (cerca de {left:.0f} dia(s)). Reponha com antecedência.")
 
-    if args.serve and cfg.get("backup", {}).get("enabled", True):  # cópia diária do banco em /data/backups
+    if server and cfg.get("backup", {}).get("enabled", True):  # cópia diária do banco em <dados>/backups (uma só)
         start_backup_loop(data_dir() / "aasis.db", data_dir() / "backups", int(cfg.get("backup", {}).get("keep", 14)))
 
     # na nuvem só entrega com um canal de pé (Telegram ou HUD aberto); fora dela, sempre
     sched = Scheduler(memory, deliver, resend=300 if tg else 60,
-                      ready=(lambda: bool(tg) or bool(hud and hud.has_clients())) if args.serve else (lambda: True),
+                      ready=(lambda: bool(tg) or bool(hud and hud.has_clients())) if server else (lambda: True),
                       meds=tools.meds, deliver_dose=deliver_dose, notify_missed=notify_missed, notify_stock=notify_stock)
     sched.start()
     if tg:
@@ -235,8 +243,9 @@ def main() -> None:
 
     say(f"{name} online, {title}.")
 
-    if args.serve:
-        threading.Event().wait()  # servidor: fica de pé atendendo o HUD
+    if server:
+        print(f"{name} em execução ({'só Telegram, sem porta aberta' if args.headless else 'painel'}).", flush=True)
+        threading.Event().wait()  # servidor: fica de pé atendendo o Telegram e/ou o HUD
 
     while True:
         try:
